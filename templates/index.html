@@ -1,0 +1,1039 @@
+{% extends "base.html" %}
+
+{% macro rating_table(rows, compact=False) %}
+  {% if not rows %}
+    <p class="muted">Нет данных для расчёта.</p>
+  {% else %}
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Место</th>
+            <th>Модель</th>
+            <th>K</th>
+            {% if not compact %}
+              <th>Взвешенная сумма</th>
+              <th>Интерпретация</th>
+              <th>Пропуски</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in rows %}
+          <tr>
+            <td>{{ item.rank }}</td>
+            <td>{{ item.model }}</td>
+            <td>{{ "%.3f"|format(item.quality) }}</td>
+            {% if not compact %}
+              <td>{{ "%.3f"|format(item.weighted_sum) }}</td>
+              <td>{{ interpret_quality(item.quality) }}</td>
+              <td>{{ item.missing }}</td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro metrics_table(rows) %}
+  {% if not rows %}
+    <p class="muted">Метрики появятся после ввода оценок.</p>
+  {% else %}
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Модель</th>
+            <th>Accuracy</th>
+            <th>Precision</th>
+            <th>Recall</th>
+            <th>F1-score</th>
+            <th>BLEU</th>
+            <th>ROUGE-L</th>
+            <th>BERTScore</th>
+            <th>Perplexity</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>
+            <td>{{ row.model }}</td>
+            <td>{{ "%.3f"|format(row.accuracy) if row.accuracy is not none else "н/д" }}</td>
+            <td>{{ "%.3f"|format(row.precision) if row.precision is not none else "н/д" }}</td>
+            <td>{{ "%.3f"|format(row.recall) if row.recall is not none else "н/д" }}</td>
+            <td>{{ "%.3f"|format(row.f1) if row.f1 is not none else "н/д" }}</td>
+            <td>{{ "%.3f"|format(row.bleu) }}</td>
+            <td>{{ "%.3f"|format(row.rouge) }}</td>
+            <td>{{ "%.3f"|format(row.bertscore) }}</td>
+            <td>{{ "%.1f"|format(row.ppl) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro viz_block(data, suffix) %}
+  {% if data and data.models and data.criteria %}
+    <div class="viz-board" data-viz-board="{{ suffix }}">
+      <div class="viz-grid">
+        <div class="chart-card">
+          <div class="chart-title">Рейтинг по K</div>
+          <div class="chart-canvas-frame">
+            <canvas data-viz-chart="quality"></canvas>
+          </div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">Весовая структура критериев</div>
+          <div class="chart-canvas-frame">
+            <canvas data-viz-chart="weights"></canvas>
+          </div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">Профили лидеров</div>
+          <div class="chart-canvas-frame">
+            <canvas data-viz-chart="radar"></canvas>
+          </div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">Вклад критериев лидера</div>
+          <div class="chart-canvas-frame">
+            <canvas data-viz-chart="contrib"></canvas>
+          </div>
+        </div>
+      </div>
+      <div class="chart-card heatmap-card">
+        <div class="chart-title">Тепловая карта оценок</div>
+        <div class="heatmap" data-viz-chart="heatmap"></div>
+      </div>
+      <div class="viz-insights" data-viz-chart="insights"></div>
+      <script type="application/json" class="viz-data">{{ data|tojson }}</script>
+    </div>
+  {% else %}
+    <p class="muted">Добавьте модели, критерии и оценки, чтобы построить визуальные сравнения.</p>
+  {% endif %}
+{% endmacro %}
+
+{% macro future_button(label) %}
+  <button type="button" class="future-action" disabled>
+    <i class="ph ph-sparkle"></i>
+    <span>{{ label }}</span>
+    <small>скоро</small>
+  </button>
+{% endmacro %}
+
+{% block content %}
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">AI</div>
+      <div>
+        <div class="brand-title">ModelComparator</div>
+      </div>
+    </div>
+
+    <a class="nav-link" href="/guide">Документация проекта</a>
+
+    <div class="card project-card">
+      <div class="card-head">
+        <h3>Проекты</h3>
+        <button type="button" class="ghost small" data-open-modal="project-create-modal">+ Новый</button>
+      </div>
+      {% if projects %}
+      <div class="project-list">
+        {% for item in projects %}
+        <div class="project-item {% if project_id==item.id %}active{% endif %}">
+          <a
+            class="project-link"
+            href="/?project_id={{ item.id }}{% if scenario_id %}&scenario_id={{ scenario_id }}{% endif %}&tab={{ active_tab }}"
+          >
+            <span class="project-name">{{ item.name }}</span>
+            {% if item.scenario %}
+              <span class="project-desc">{{ item.scenario }}</span>
+            {% endif %}
+          </a>
+          <div class="menu">
+            <button type="button" class="icon-btn menu-trigger" aria-label="Меню проекта">
+              <i class="ph ph-dots-three-vertical"></i>
+            </button>
+            <div class="menu-dropdown">
+              <button type="button" data-open-modal="project-edit-{{ item.id }}">Редактировать</button>
+              <form method="post" action="/project/duplicate">
+                <input type="hidden" name="project_id" value="{{ item.id }}" />
+                <button type="submit">Дублировать</button>
+              </form>
+              <form method="post" action="/project/delete" data-confirm="Удалить проект? Это действие необратимо." data-smooth-form>
+                <input type="hidden" name="project_id" value="{{ item.id }}" />
+                <button type="submit" class="danger">Удалить</button>
+              </form>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+        <p class="muted">Проектов пока нет.</p>
+      {% endif %}
+    </div>
+  </aside>
+
+  <main class="content">
+    {% if notice %}
+      <div class="notice">{{ notice }}</div>
+    {% endif %}
+
+    {% if not project %}
+      <div class="empty">
+        <h2>Создайте проект, чтобы начать оценку.</h2>
+        <p class="muted">Добавьте модели, критерии и оценки, чтобы построить рейтинг и сводку.</p>
+      </div>
+    {% else %}
+      <section class="hero">
+        <div>
+          <h1>{{ project.name }}</h1>
+          <p>{{ project.scenario if project.scenario else "Добавьте описание проекта в настройках, чтобы зафиксировать цель сравнения." }}</p>
+        </div>
+        <div class="hero-meta">
+          <span>Моделей: <strong>{{ models|length }}</strong></span>
+          <span>Критериев: <strong>{{ criteria|length }}</strong></span>
+          <span>Лидер: <strong>{{ leader.model if leader else "н/д" }}</strong></span>
+        </div>
+      </section>
+
+      <section class="card scenario-panel">
+        <div class="card-head">
+          <div>
+            <h2>Сценарии (промпты)</h2>
+            <p class="muted">Выберите отдельный сценарий или общую сводку по всем сценариям.</p>
+          </div>
+          <div class="inline">
+            <button type="button" class="secondary small" data-open-modal="scenario-create-modal">+ Сценарий</button>
+            {% if active_scenario %}
+              <button type="button" class="ghost small" data-open-modal="scenario-edit-{{ active_scenario.id }}">Редактировать</button>
+            {% endif %}
+            {{ future_button("Генерация сценариев") }}
+          </div>
+        </div>
+        <div class="scenario-list">
+          <a
+            class="scenario-pill global-pill {% if active_tab=='summary' %}active{% endif %}"
+            href="/?project_id={{ project_id }}&tab=summary"
+            data-smooth-link
+          >
+            Общая сводка
+          </a>
+          {% for s in scenarios %}
+            <a
+              class="scenario-pill {% if scenario_id==s.id and active_tab!='summary' %}active{% endif %}"
+              href="/?project_id={{ project_id }}&scenario_id={{ s.id }}&tab={{ active_tab if active_tab!='summary' else 'overview' }}"
+              data-smooth-link
+            >
+              {{ s.name }}
+            </a>
+          {% endfor %}
+        </div>
+        {% if active_tab != 'summary' and active_scenario and active_scenario.description %}
+          <div class="scenario-desc">{{ active_scenario.description }}</div>
+        {% endif %}
+      </section>
+
+      <div class="tabs">
+        <button class="tab-button" data-tab="overview">Обзор</button>
+        <button class="tab-button" data-tab="criteria">Критерии</button>
+        <button class="tab-button" data-tab="models">Модели</button>
+        <button class="tab-button" data-tab="scores">Оценки</button>
+        <button class="tab-button" data-tab="comparison">Сравнение</button>
+        <button class="tab-button" data-tab="sensitivity">Чувствительность</button>
+        <button class="tab-button" data-tab="report">Финальная сводка</button>
+      </div>
+
+      <section class="tab-content" data-tab="summary">
+        <div class="card">
+          <h2>Общая сводка по всем сценариям</h2>
+          <div class="metric-line">
+            <span>Сценариев: <strong>{{ scenarios|length }}</strong></span>
+            <span>Моделей: <strong>{{ models|length }}</strong></span>
+            <span>Критериев: <strong>{{ global_viz_data.criteria|length if global_viz_data else 0 }}</strong></span>
+            <span>Лидер: <strong>{{ global_results[0].model if global_results else "н/д" }}</strong></span>
+          </div>
+          <p class="summary-box">{{ global_summary_text }}</p>
+        </div>
+
+        <div class="card">
+          <h2>Рейтинг моделей по всем сценариям</h2>
+          {{ rating_table(global_results) }}
+        </div>
+
+        <div class="card">
+          <h2>Метрики LLM по всем сценариям</h2>
+          {{ metrics_table(global_metrics) }}
+        </div>
+
+        <div class="card">
+          <h2>Общая аналитика</h2>
+          {{ viz_block(global_viz_data, "global") }}
+        </div>
+
+        <div class="ai-card">
+          <div class="ai-header">
+            <span class="ai-badge">ComparatorAI</span>
+            {% if global_ai_report %}
+              <span class="ai-meta">Модель: {{ global_ai_report.model }} · Обновлено: {{ global_ai_report.updated_at }}</span>
+            {% else %}
+              <span class="ai-meta">Экспертная оценка по всем сценариям</span>
+            {% endif %}
+          </div>
+          {% if global_ai_report %}
+            <p class="ai-summary">{{ global_ai_report.summary }}</p>
+            <pre class="ai-report">{{ global_ai_report.report }}</pre>
+            <form method="post" action="/ai/report/global" class="inline-form ai-report-form" data-ai-report-form>
+              <input type="hidden" name="project_id" value="{{ project_id }}" />
+              <input type="hidden" name="force" value="1" />
+              <button type="submit" class="primary">Перегенерировать</button>
+            </form>
+          {% else %}
+            <p class="muted">ComparatorAI сформирует общую экспертную оценку после ввода данных.</p>
+            <form method="post" action="/ai/report/global" class="inline-form ai-report-form" data-ai-report-form>
+              <input type="hidden" name="project_id" value="{{ project_id }}" />
+              <button type="submit" class="primary">Сгенерировать</button>
+            </form>
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="tab-content" data-tab="overview">
+        <div class="card">
+          <h2>Краткое резюме</h2>
+          <div class="metric-line">
+            <span>Моделей: <strong>{{ models|length }}</strong></span>
+            <span>Критериев: <strong>{{ criteria|length }}</strong></span>
+            <span>Лидер: <strong>{{ leader.model if leader else "н/д" }}</strong></span>
+          </div>
+          <br>
+          <p class="summary-box">{{ summary_text }}</p>
+          {% if results %}
+            <br>
+            <h3 class="subhead">Рейтинг моделей</h3>
+            {{ rating_table(results, compact=True) }}
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="tab-content" data-tab="criteria">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Критерии сценария</h2>
+              <p class="muted">{{ active_scenario.name if active_scenario else "Сценарий не выбран" }}</p>
+            </div>
+            <button type="button" class="secondary small" data-open-modal="criteria-preset-modal">Добавить критерии из пресета</button>
+          </div>
+          {% if criteria %}
+          <form method="post" action="/criteria/update" data-smooth-form>
+            <input type="hidden" name="project_id" value="{{ project_id }}" />
+            <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+            <div class="table-scroll">
+              <table class="criteria-table">
+                <thead>
+                  <tr>
+                    <th class="col-group">Группа</th>
+                    <th>Критерий</th>
+                    <th class="col-description">Описание</th>
+                    <th class="col-weight">Вес</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for c in criteria %}
+                  <tr>
+                    <td><input name="criterion_{{ c.id }}_group" value="{{ c.group_name }}" /></td>
+                    <td><input name="criterion_{{ c.id }}_name" value="{{ c.name }}" /></td>
+                    <td>
+                      <textarea name="criterion_{{ c.id }}_description" rows="2">{{ c.description or '' }}</textarea>
+                    </td>
+                    <td><input class="weight-input" type="number" step="0.01" name="criterion_{{ c.id }}_weight" value="{{ '%.2f'|format(c.weight) }}" /></td>
+                    <td class="center">
+                      <button
+                        type="button"
+                        class="icon-btn danger delete-criterion-btn"
+                        title="Удалить критерий"
+                        aria-label="Удалить критерий"
+                        data-project-id="{{ project_id }}"
+                        data-scenario-id="{{ scenario_id }}"
+                        data-criterion-id="{{ c.id }}"
+                      >
+                        <i class="ph ph-trash"></i>
+                      </button>
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="actions split-actions">
+              <button type="submit" class="primary">Сохранить изменения</button>
+              <button type="submit" class="secondary" formaction="/criteria/normalize" formmethod="post">Нормировать веса</button>
+              <button type="button" class="ghost" data-open-modal="criteria-save-preset-modal">Сохранить как пресет</button>
+            </div>
+          </form>
+          {% else %}
+            <p class="muted">У этого сценария пока нет критериев. Добавьте свои или выберите пресет.</p>
+          {% endif %}
+        </div>
+
+        <div class="card add-criteria-card">
+          <div class="card-head">
+            <h2>Добавить критерии</h2>
+            <div class="inline">
+              <button type="button" class="secondary small" data-open-modal="criteria-preset-modal">Добавить критерии из пресета</button>
+              {{ future_button("Сгенерировать критерии") }}
+              {{ future_button("Сгенерировать веса") }}
+            </div>
+          </div>
+          <form method="post" action="/criteria/add" class="grid-criteria" data-smooth-form>
+            <input type="hidden" name="project_id" value="{{ project_id }}" />
+            <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+            <input class="field-group" name="group_name" placeholder="Группа" required />
+            <input name="name" placeholder="Название критерия" required />
+            <textarea name="description" rows="3" placeholder="Описание"></textarea>
+            <input class="field-weight" type="number" step="0.01" name="weight" placeholder="Вес" value="0.1" />
+            <button type="submit" class="primary">Добавить</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="tab-content" data-tab="models">
+        <div class="card">
+          <div class="card-head">
+            <h2>Список моделей</h2>
+          </div>
+          <div class="table-scroll">
+            <table class="models-table">
+              <thead>
+                <tr>
+                  <th>Название</th>
+                  <th class="model-description-cell">Описание</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for m in models %}
+                  <tr>
+                    <td>{{ m.name }}</td>
+                    <td class="model-description-cell">{{ m.description or "—" }}</td>
+                    <td class="center">
+                      <div class="inline row-actions">
+                        <form method="post" action="/model/save">
+                          <input type="hidden" name="project_id" value="{{ project_id }}" />
+                          <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+                          <input type="hidden" name="model_id" value="{{ m.id }}" />
+                          <button type="submit" class="ghost small">В память</button>
+                        </form>
+                        {{ future_button("Загрузить модель") }}
+                        <form method="post" action="/model/delete" data-confirm="Удалить модель из проекта?" data-smooth-form>
+                          <input type="hidden" name="project_id" value="{{ project_id }}" />
+                          <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+                          <input type="hidden" name="model_id" value="{{ m.id }}" />
+                          <button type="submit" class="icon-btn danger" title="Удалить модель" aria-label="Удалить модель">
+                            <i class="ph ph-trash"></i>
+                          </button>
+                        </form>
+                      </div>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Добавить модель</h2>
+          <form method="post" action="/model/add" class="grid-2">
+            <input type="hidden" name="project_id" value="{{ project_id }}" />
+            <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+            <input name="name" placeholder="Название модели" required />
+            <input name="description" placeholder="Описание" />
+            <button type="submit" class="primary">Добавить</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Библиотека моделей</h2>
+          {% if saved_models %}
+          <div class="table-scroll">
+            <table class="models-table">
+              <thead>
+                <tr>
+                  <th>Название</th>
+                  <th class="model-description-cell">Описание</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for sm in saved_models %}
+                  <tr>
+                    <td>{{ sm.name }}</td>
+                    <td class="model-description-cell">{{ sm.description or "—" }}</td>
+                    <td class="center">
+                      <div class="inline row-actions">
+                        <form method="post" action="/model/add_from_saved">
+                          <input type="hidden" name="project_id" value="{{ project_id }}" />
+                          <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+                          <input type="hidden" name="saved_model_id" value="{{ sm.id }}" />
+                          <button type="submit" class="secondary small">Добавить</button>
+                        </form>
+                        <form method="post" action="/model/delete_saved" data-confirm="Удалить модель из памяти?" data-smooth-form>
+                          <input type="hidden" name="project_id" value="{{ project_id }}" />
+                          <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+                          <input type="hidden" name="saved_model_id" value="{{ sm.id }}" />
+                          <button type="submit" class="icon-btn danger" title="Удалить из памяти" aria-label="Удалить из памяти">
+                            <i class="ph ph-trash"></i>
+                          </button>
+                        </form>
+                      </div>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+            <p class="muted">Библиотека пока пуста. Сохраните модель, чтобы она появилась здесь.</p>
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="tab-content" data-tab="scores">
+        <div class="card">
+          <h2>Ввод оценок</h2>
+          {% if not models or not criteria %}
+            <p class="muted">Сначала добавьте модели и критерии.</p>
+          {% else %}
+          <form method="post" action="/scores/save">
+            <input type="hidden" name="project_id" value="{{ project_id }}" />
+            <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+            <div class="table-scroll">
+              <table class="score-table">
+                <thead>
+                  <tr>
+                    <th>Критерий</th>
+                    {% for m in models %}
+                      <th>{{ m.name }}</th>
+                    {% endfor %}
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for c in criteria %}
+                  <tr>
+                    <td>{{ c.name }}</td>
+                    {% for m in models %}
+                      {% set val = score_table.get(c.id, {}).get(m.id) %}
+                      <td>
+                        <input
+                          name="score_{{ c.id }}_{{ m.id }}"
+                          type="number"
+                          min="1"
+                          max="5"
+                          step="1"
+                          value="{{ val if val is not none else '' }}"
+                        />
+                      </td>
+                    {% endfor %}
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="actions score-actions">
+              <button type="submit" class="primary">Сохранить оценки</button>
+              <button type="button" class="secondary" data-random-scores>Сгенерировать случайные оценки</button>
+            </div>
+          </form>
+          {% endif %}
+        </div>
+
+        <div class="card">
+          <h2>Импорт оценок из CSV</h2>
+          <p class="muted">Формат: model, criterion, score</p>
+          <form method="post" action="/scores/import" enctype="multipart/form-data" class="stack">
+            <input type="hidden" name="project_id" value="{{ project_id }}" />
+            <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+            <input type="file" name="file" accept=".csv" required />
+            <button type="submit" class="secondary">Импортировать CSV</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="tab-content" data-tab="comparison">
+        <div class="card">
+          <h2>Рейтинг моделей</h2>
+          {{ rating_table(results) }}
+        </div>
+
+        <div class="card">
+          <h2>Метрики оценки LLM</h2>
+          {{ metrics_table(model_metrics) }}
+        </div>
+
+        <div class="card">
+          <h2>Оценка по методике TOPSIS</h2>
+          {% if not topsis_rows %}
+            <p class="muted">TOPSIS появится после добавления моделей, критериев и оценок.</p>
+          {% else %}
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Место</th>
+                    <th>Модель</th>
+                    <th>TOPSIS C</th>
+                    <!-- <th>D+</th>
+                    <th>D-</th> -->
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in topsis_rows %}
+                  <tr>
+                    <td>{{ row.rank }}</td>
+                    <td>{{ row.model }}</td>
+                    <td>{{ "%.3f"|format(row.closeness) }}</td>
+                    <!-- <td>{{ "%.3f"|format(row.distance_best) }}</td>
+                    <td>{{ "%.3f"|format(row.distance_worst) }}</td> -->
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <p class="muted topsis-note">C ближе к 1 означает, что модель ближе к идеальному решению и дальше от анти-идеального.</p>
+          {% endif %}
+        </div>
+
+        <div class="card">
+          <h2>Вклад критериев</h2>
+          <form method="get" action="/" class="inline-form">
+            <input type="hidden" name="project_id" value="{{ project_id }}" />
+            <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+            <input type="hidden" name="tab" value="comparison" />
+            <label>
+              Модель:
+              <select name="contrib_model_id">
+                {% for m in models %}
+                  <option value="{{ m.id }}" {% if contrib_model_id==m.id %}selected{% endif %}>{{ m.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <button type="submit" class="secondary">Показать</button>
+          </form>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Критерий</th>
+                  <th>Вес</th>
+                  <th>Оценка</th>
+                  <th>Вклад</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in contrib_rows %}
+                <tr>
+                  <td>{{ row.criterion }}</td>
+                  <td>{{ "%.2f"|format(row.weight) }}</td>
+                  <td>{{ row.score if row.score is not none else "н/д" }}</td>
+                  <td>{{ "%.3f"|format(row.contribution) if row.contribution is not none else "н/д" }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Сильные и слабые стороны</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Модель</th>
+                  <th>Сильные стороны</th>
+                  <th>Слабые стороны</th>
+                  <th>Пропуски</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for item in strengths_summary %}
+                <tr>
+                  <td>{{ item.model }}</td>
+                  <td>{{ item.strengths|join("; ") if item.strengths else "н/д" }}</td>
+                  <td>{{ item.weaknesses|join("; ") if item.weaknesses else "н/д" }}</td>
+                  <td>{{ item.missing }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Почему победила модель</h2>
+          {% if leader %}
+            <div class="callout success">
+              Победила <strong>{{ leader.model }}</strong> с K={{ "%.3f"|format(leader.quality) }}.
+            </div>
+            {% if runner %}
+              <div class="callout warn">
+                Ближайший конкурент: <strong>{{ runner.model }}</strong> (отрыв {{ "%.3f"|format(leader.quality - runner.quality) }}).
+              </div>
+              <div class="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Критерий</th>
+                      <th>Лидер</th>
+                      <th>Конкурент</th>
+                      <th>Разрыв (вес)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for row in gap_rows[:6] %}
+                    <tr>
+                      <td>{{ row.criterion }}</td>
+                      <td>{{ row.leader_score }}</td>
+                      <td>{{ row.runner_score }}</td>
+                      <td>{{ "%.3f"|format(row.gap) }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            {% endif %}
+          {% else %}
+            <p class="muted">Нет данных для определения лидера.</p>
+          {% endif %}
+        </div>
+
+        <div class="card">
+          <h2>Визуализация</h2>
+          {{ viz_block(viz_data, "scenario") }}
+        </div>
+      </section>
+
+      <section class="tab-content" data-tab="sensitivity" id="sensitivity-section">
+        <div class="card">
+          <h2>Анализ чувствительности</h2>
+          {% if not enabled %}
+            <p class="muted">Добавьте хотя бы один критерий.</p>
+          {% else %}
+            <form
+              class="stack"
+              id="sensitivity-form"
+              data-project-id="{{ project_id }}"
+              data-scenario-id="{{ scenario_id }}"
+            >
+              {% for c in enabled %}
+              <label class="slider-row">
+                <span>{{ c.name }}</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  name="weight_{{ c.id }}"
+                  value="{{ (sensitivity_weights[c.id] if sensitivity_weights and c.id in sensitivity_weights else c.weight) }}"
+                />
+                <em>{{ "%.2f"|format(sensitivity_weights[c.id] if sensitivity_weights and c.id in sensitivity_weights else c.weight) }}</em>
+              </label>
+              {% endfor %}
+            </form>
+            <p class="muted">Пересчёт происходит автоматически при изменении ползунков.</p>
+          {% endif %}
+        </div>
+
+        <div class="card">
+          <h2>Новый рейтинг при изменённых весах</h2>
+          {{ rating_table(results, compact=True) }}
+        </div>
+      </section>
+
+      <section class="tab-content" data-tab="report">
+        <div class="card">
+          <h2>Финальная сводка</h2>
+          <pre class="report">{{ report_text }}</pre>
+        </div>
+        <div class="export-row">
+          <a class="button primary" href="/report.pdf?project_id={{ project_id }}&scenario_id={{ scenario_id }}">
+            <i class="ph ph-file-pdf"></i>
+            Экспортировать отчёт в PDF
+          </a>
+        </div>
+      </section>
+    {% endif %}
+  </main>
+</div>
+
+{% if project %}
+<div class="modal" id="setup-wizard-modal" data-project-id="{{ project_id }}" aria-hidden="true">
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-content wizard">
+    <div class="modal-head">
+      <div>
+        <h3>Мастер первичной настройки</h3>
+        <p class="muted">Пройдите базовые шаги, чтобы проект стал готов к оценке.</p>
+      </div>
+      <button type="button" class="icon-btn" data-close-modal><i class="ph ph-x"></i></button>
+    </div>
+    <div class="wizard-progress">
+      <span class="active" data-wizard-dot="0">Описание</span>
+      <span data-wizard-dot="1">Модели</span>
+      <span data-wizard-dot="2">Сценарии</span>
+      <span data-wizard-dot="3">Критерии</span>
+    </div>
+
+    <div class="wizard-step active" data-step="1">
+      <div class="wizard-layout">
+        <div>
+          <h4>Шаг 1. Описание проекта</h4>
+          <p class="muted">Цель сравнения будет видна в верхнем блоке проекта.</p>
+        </div>
+        <form method="post" action="/project/update" class="stack" data-smooth-form data-wizard-form data-wizard-next-step="1">
+          <input type="hidden" name="project_id" value="{{ project_id }}" />
+          <input name="name" value="{{ project.name }}" required />
+          <textarea name="description" rows="7" placeholder="Описание проекта">{{ project.scenario or "" }}</textarea>
+          <div class="wizard-actions">
+            <button type="button" class="primary" data-wizard-next>Далее</button>
+            <button type="submit" class="secondary">Сохранить описание</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="wizard-step" data-step="2">
+      <div class="wizard-layout">
+        <div>
+          <h4>Шаг 2. Модели</h4>
+          <p class="muted">Добавьте LLM, которые будут участвовать в сравнении.</p>
+        </div>
+        <form method="post" action="/model/add" class="stack" data-smooth-form data-wizard-form data-wizard-next-step="1">
+          <input type="hidden" name="project_id" value="{{ project_id }}" />
+          <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+          <input name="name" placeholder="Название модели" required />
+          <input name="description" placeholder="Описание модели" />
+          <div class="wizard-actions">
+            <button type="button" class="ghost" data-wizard-prev>Назад</button>
+            <button type="button" class="primary" data-wizard-next>Далее</button>
+            <button type="submit" class="secondary">Добавить модель</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="wizard-step" data-step="3">
+      <div class="wizard-layout">
+        <div>
+          <h4>Шаг 3. Сценарии и промпты</h4>
+          <p class="muted">Сценарий хранит отдельный набор критериев и оценок.</p>
+        </div>
+        <div class="stack">
+          <div class="wizard-feature-row">
+            {{ future_button("Генерация сценариев") }}
+          </div>
+          <form method="post" action="/scenario/create" class="stack" data-smooth-form data-wizard-form data-wizard-next-step="2">
+            <input type="hidden" name="project_id" value="{{ project_id }}" />
+            <input name="name" placeholder="Название сценария" required />
+            <textarea name="description" rows="7" placeholder="Промпт или описание сценария"></textarea>
+            <div class="wizard-actions">
+              <button type="button" class="ghost" data-wizard-prev>Назад</button>
+              <button type="button" class="primary" data-wizard-next>Далее</button>
+              <button type="submit" class="secondary">Создать сценарий</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <div class="wizard-step" data-step="4">
+      <div class="wizard-layout">
+        <div>
+          <h4>Шаг 4. Критерии</h4>
+          <p class="muted">Начните с пресета или добавьте первый критерий вручную.</p>
+        </div>
+        <div class="stack">
+          <div class="wizard-feature-row">
+            <button type="button" class="secondary" data-open-modal="criteria-preset-modal">Добавить критерии из пресета</button>
+            {{ future_button("Сгенерировать критерии") }}
+            {{ future_button("Сгенерировать веса") }}
+          </div>
+          <form method="post" action="/criteria/add" class="grid-criteria" data-smooth-form data-wizard-form data-wizard-next-step="3">
+            <input type="hidden" name="project_id" value="{{ project_id }}" />
+            <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+            <input class="field-group" name="group_name" placeholder="Группа" required />
+            <input name="name" placeholder="Название критерия" required />
+            <textarea name="description" rows="3" placeholder="Описание"></textarea>
+            <input class="field-weight" type="number" step="0.01" name="weight" placeholder="Вес" value="0.1" />
+            <button type="submit" class="primary">Добавить</button>
+          </form>
+          <div class="wizard-actions">
+            <button type="button" class="ghost" data-wizard-prev>Назад</button>
+            <button type="button" class="primary" data-wizard-finish>Готово</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <button type="button" class="ghost small wizard-dismiss" data-wizard-dismiss>Пропустить мастер</button>
+  </div>
+</div>
+{% endif %}
+
+<div class="modal" id="project-create-modal" aria-hidden="true">
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-content">
+    <div class="modal-head">
+      <h3>Новый проект</h3>
+      <button type="button" class="icon-btn" data-close-modal><i class="ph ph-x"></i></button>
+    </div>
+    <form method="post" action="/project/create" class="stack">
+      <input name="name" placeholder="Название проекта" required />
+      <textarea name="description" rows="4" placeholder="Описание проекта"></textarea>
+      <button type="submit" class="primary">Создать</button>
+    </form>
+  </div>
+</div>
+
+{% for item in projects %}
+<div class="modal" id="project-edit-{{ item.id }}" aria-hidden="true">
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-content">
+    <div class="modal-head">
+      <h3>Редактировать проект</h3>
+      <button type="button" class="icon-btn" data-close-modal><i class="ph ph-x"></i></button>
+    </div>
+    <form method="post" action="/project/update" class="stack">
+      <input type="hidden" name="project_id" value="{{ item.id }}" />
+      <input name="name" value="{{ item.name }}" required />
+      <textarea name="description" rows="4">{{ item.scenario or "" }}</textarea>
+      <button type="submit" class="primary">Сохранить</button>
+    </form>
+  </div>
+</div>
+{% endfor %}
+
+<div class="modal" id="scenario-create-modal" aria-hidden="true">
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-content">
+    <div class="modal-head">
+      <h3>Новый сценарий</h3>
+      <button type="button" class="icon-btn" data-close-modal><i class="ph ph-x"></i></button>
+    </div>
+    <form method="post" action="/scenario/create" class="stack">
+      <input type="hidden" name="project_id" value="{{ project_id }}" />
+      <input name="name" placeholder="Название сценария" required />
+      <textarea name="description" rows="4" placeholder="Промпт или описание сценария"></textarea>
+      <button type="submit" class="primary">Создать</button>
+    </form>
+  </div>
+</div>
+
+{% for s in scenarios %}
+    <div class="modal" id="scenario-edit-{{ s.id }}" aria-hidden="true">
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-content">
+    <div class="modal-head">
+      <h3>Редактировать сценарий</h3>
+      <button type="button" class="icon-btn" data-close-modal><i class="ph ph-x"></i></button>
+    </div>
+    <form id="scenario-update-{{ s.id }}" method="post" action="/scenario/update" class="stack">
+      <input type="hidden" name="project_id" value="{{ project_id }}" />
+      <input type="hidden" name="scenario_id" value="{{ s.id }}" />
+      <input name="name" value="{{ s.name }}" required />
+      <textarea name="description" rows="4">{{ s.description or "" }}</textarea>
+    </form>
+    <div class="modal-actions">
+      <button type="submit" class="primary" form="scenario-update-{{ s.id }}">Сохранить</button>
+      <button type="submit" class="ghost danger" form="scenario-delete-{{ s.id }}">
+        <i class="ph ph-trash"></i>
+        Удалить
+      </button>
+    </div>
+    <form id="scenario-delete-{{ s.id }}" method="post" action="/scenario/delete" data-confirm="Удалить сценарий?" data-smooth-form>
+      <input type="hidden" name="project_id" value="{{ project_id }}" />
+      <input type="hidden" name="scenario_id" value="{{ s.id }}" />
+    </form>
+  </div>
+</div>
+{% endfor %}
+
+{% if project %}
+<div class="modal" id="criteria-preset-modal" aria-hidden="true">
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-content wide-modal">
+    <div class="modal-head">
+      <div>
+        <h3>Критерии из пресета</h3>
+        <p class="muted">Применение пресета заменит текущий набор критериев сценария.</p>
+      </div>
+      <button type="button" class="icon-btn" data-close-modal><i class="ph ph-x"></i></button>
+    </div>
+    <div class="preset-grid">
+      {% for preset in base_presets %}
+      <form method="post" action="/criteria/preset/apply" class="preset-card" data-confirm="Заменить текущие критерии выбранным пресетом?" data-smooth-form>
+        <input type="hidden" name="project_id" value="{{ project_id }}" />
+        <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+        <input type="hidden" name="preset_key" value="{{ preset['key'] }}" />
+        <h4>{{ preset['title'] }}</h4>
+        <div class="preset-items">
+          {% for item in preset['items'] %}
+            <span>{{ item.name }} · {{ "%.2f"|format(item.weight) }}</span>
+          {% endfor %}
+        </div>
+        <button type="submit" class="secondary">Применить</button>
+      </form>
+      {% endfor %}
+      {% for preset in saved_presets %}
+      <form method="post" action="/criteria/preset/apply" class="preset-card user-preset" data-confirm="Заменить текущие критерии выбранным пресетом?" data-smooth-form>
+        <input type="hidden" name="project_id" value="{{ project_id }}" />
+        <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+        <input type="hidden" name="preset_id" value="{{ preset.id }}" />
+        <h4>{{ preset.name }}</h4>
+        <p class="muted">{{ preset.description or "Пользовательский пресет" }}</p>
+        <button type="submit" class="secondary">Применить</button>
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="criteria-save-preset-modal" aria-hidden="true">
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-content">
+    <div class="modal-head">
+      <h3>Сохранить пресет</h3>
+      <button type="button" class="icon-btn" data-close-modal><i class="ph ph-x"></i></button>
+    </div>
+    <form method="post" action="/criteria/preset/save" class="stack">
+      <input type="hidden" name="project_id" value="{{ project_id }}" />
+      <input type="hidden" name="scenario_id" value="{{ scenario_id }}" />
+      <input name="name" placeholder="Название пресета" required />
+      <textarea name="description" rows="3" placeholder="Короткое описание"></textarea>
+      <button type="submit" class="primary">Сохранить пресет</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="modal confirm-modal" id="confirm-modal" aria-hidden="true">
+  <div class="modal-backdrop" data-confirm-cancel></div>
+  <div class="modal-content confirm-content">
+    <div class="modal-head">
+      <h3>Подтверждение</h3>
+      <button type="button" class="icon-btn" data-confirm-cancel><i class="ph ph-x"></i></button>
+    </div>
+    <p data-confirm-message>Выполнить действие?</p>
+    <div class="modal-actions">
+      <button type="button" class="ghost" data-confirm-cancel>Отмена</button>
+      <button type="button" class="primary danger-fill" data-confirm-ok>Подтвердить</button>
+    </div>
+  </div>
+</div>
+{% endblock %}

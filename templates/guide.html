@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">AI</div>
+      <div>
+        <div class="brand-title">ModelComparator</div>
+        <div class="brand-subtitle">Документация</div>
+      </div>
+    </div>
+
+    <a class="nav-link" href="/">← К приложению</a>
+  </aside>
+
+  <main class="content">
+    <section class="hero">
+      <div>
+        <h1>Техническая документация</h1>
+        <p>Архитектура, модель данных, расчёты рейтинга, LLM-метрики и логика генерации сводок.</p>
+      </div>
+      <div class="hero-meta">
+        <span>Backend: <strong>FastAPI</strong></span>
+        <span>UI: <strong>Jinja + JS</strong></span>
+        <span>DB: <strong>SQLite</strong></span>
+      </div>
+    </section>
+
+    <div class="card doc-toolbar">
+      <input id="docs-search" placeholder="Поиск: K, F1, SQLite, PDF, OpenRouter, сценарии" />
+      <div class="doc-toc">
+        <a href="#purpose">Назначение</a>
+        <a href="#architecture">Архитектура</a>
+        <a href="#data">Данные</a>
+        <a href="#math">Математика</a>
+        <a href="#metrics">LLM-метрики</a>
+        <a href="#flows">Потоки</a>
+        <a href="#ai">ComparatorAI</a>
+        <a href="#api">API</a>
+        <a href="#ops">Запуск</a>
+      </div>
+    </div>
+
+    <section class="card doc-section" id="purpose" data-keywords="назначение llm сравнение сценарии критерии рейтинг">
+      <h2>Назначение</h2>
+      <details open>
+        <summary>Что делает система</summary>
+        <div class="doc-body">
+          <p class="muted">
+            ModelComparator сравнивает LLM в рамках проекта, где каждый сценарий хранит собственные критерии, веса и оценки.
+            Итогом является рейтинг моделей, объяснение вклада критериев, анализ чувствительности, общая сводка по всем сценариям
+            и PDF-экспорт финального документа.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Основная идея</summary>
+        <div class="doc-body">
+          <ul class="doc-list">
+            <li><strong>Проект</strong> фиксирует цель сравнения и общий набор моделей.</li>
+            <li><strong>Сценарий</strong> представляет отдельный промпт или задачу; критерии не наследуются автоматически.</li>
+            <li><strong>Критерий</strong> имеет группу, описание и вес; все критерии сценария участвуют в расчёте.</li>
+            <li><strong>Оценка</strong> задаётся по шкале 1..5 для пары модель × критерий.</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <section class="card doc-section" id="architecture" data-keywords="архитектура webapp core templates static">
+      <h2>Архитектура</h2>
+      <details open>
+        <summary>Ключевые модули</summary>
+        <div class="doc-body">
+          <ul class="doc-list">
+            <li><code>webapp.py</code> — FastAPI-приложение, роуты форм, JSON API, OpenRouter, PDF-экспорт.</li>
+            <li><code>core.py</code> — SQLite-слой, CRUD-хелперы, формулы рейтинга, вкладов, gap-анализа и текстовой сводки.</li>
+            <li><code>templates/index.html</code> — основной интерфейс, модалки, пресеты, вкладки, общая сводка.</li>
+            <li><code>static/app.js</code> — бесшовная навигация, модалки подтверждения, графики Chart.js, random-fill оценок.</li>
+            <li><code>static/styles.css</code> — тёмная дизайн-система, AI-состояния, таблицы, полноэкранный мастер.</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary>Разделение ответственности</summary>
+        <div class="doc-body">
+          <p class="muted">
+            Сервер остаётся источником истины: после любого изменения он пересчитывает контекст через <code>load_context()</code>.
+            Клиент делает UX бесшовным: формы с <code>data-smooth-form</code> отправляются через <code>fetch</code>, после чего
+            DOM заменяется свежим серверным HTML без полной перезагрузки окна.
+          </p>
+        </div>
+      </details>
+    </section>
+
+    <section class="card doc-section" id="data" data-keywords="sqlite schema таблицы projects scenarios criteria scores models presets">
+      <h2>Модель данных</h2>
+      <details open>
+        <summary>SQLite-таблицы</summary>
+        <div class="doc-body">
+          <ul class="doc-list">
+            <li><code>projects(id, name, scenario, created_at)</code> — проект и его описание.</li>
+            <li><code>scenarios(id, project_id, name, description, created_at)</code> — сценарии/промпты в порядке создания.</li>
+            <li><code>models(id, project_id, name, description)</code> — модели внутри проекта.</li>
+            <li><code>saved_models(id, name, description, created_at)</code> — библиотека моделей “в памяти”.</li>
+            <li><code>criteria(id, project_id, scenario_id, group_name, name, description, weight, enabled)</code> — критерии конкретного сценария.</li>
+            <li><code>scores(id, model_id, criterion_id, score)</code> — уникальная оценка для пары модель × критерий.</li>
+            <li><code>criteria_presets(id, name, description, data, created_at)</code> — пользовательские пресеты критериев и весов в JSON.</li>
+            <li><code>comparator_ai_reports(project_id, scenario_id, summary, report, model, ...)</code> — сохранённые AI-сводки; <code>scenario_id = NULL</code> используется для общей сводки.</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary>Связи и каскады на уровне приложения</summary>
+        <div class="doc-body">
+          <p class="muted">
+            Удаление сценария вручную удаляет его критерии, оценки и сценарные AI-отчёты. Удаление модели удаляет её оценки.
+            SQLite foreign keys описаны в схеме, но практические каскады выполняются явными запросами, чтобы поведение оставалось прозрачным.
+          </p>
+        </div>
+      </details>
+    </section>
+
+    <section class="card doc-section" id="math" data-keywords="математика формула K нормировка веса вклад gap sensitivity">
+      <h2>Математика рейтинга</h2>
+      <details open>
+        <summary>Интегральный показатель K</summary>
+        <div class="doc-body">
+          <p class="muted">
+            Для модели <code>m</code>, критерия <code>i</code>, веса <code>w_i</code> и оценки <code>s_{m,i}</code>:
+          </p>
+          <pre class="code-block">S_m = Σ(w_i × s_{m,i})
+S_max = 5 × Σ(w_i)
+K_m = S_m / S_max</pre>
+          <ul class="doc-list">
+            <li><code>K = 1</code> означает максимум по всем критериям при текущих весах.</li>
+            <li>Пропущенная оценка не добавляет вклад, но считается в колонке пропусков.</li>
+            <li>Сортировка рейтинга идёт по <code>K</code> по убыванию.</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary>Нормировка весов</summary>
+        <div class="doc-body">
+          <pre class="code-block">w'_i = w_i / Σ(w_j)</pre>
+          <p class="muted">
+            Нормировка сохраняет относительную важность критериев, но приводит сумму весов к 1. Это удобно для сравнимости сценариев.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Вклад и gap-анализ</summary>
+        <div class="doc-body">
+          <pre class="code-block">Contribution_{m,i} = w_i × s_{m,i}
+Gap_i = w_i × (s_{leader,i} - s_{runner,i})</pre>
+          <ul class="doc-list">
+            <li><strong>Вклад</strong> показывает, какие критерии реально двигают модель вверх.</li>
+            <li><strong>Gap</strong> показывает, на каких критериях лидер отрывается от ближайшего конкурента.</li>
+            <li><strong>Чувствительность</strong> пересчитывает <code>K</code> через JSON API при изменении весов ползунками.</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <section class="card doc-section" id="metrics" data-keywords="f1 precision recall bleu rouge bertscore perplexity llm">
+      <h2>LLM-метрики</h2>
+      <details open>
+        <summary>Как считаются метрики в текущей реализации</summary>
+        <div class="doc-body">
+          <p class="muted">
+            Так как в проекте пока нет эталонных датасетов и токеновых логитов моделей, метрики считаются как proxy-показатели
+            на основе экспертных оценок 1..5. Это полезно для сравнительной панели, но не заменяет полноценный benchmark.
+          </p>
+          <ul class="doc-list">
+            <li><code>Accuracy</code> — средняя оценка модели по всем критериям, делённая на 5.</li>
+            <li><code>Precision</code> — среднее по критериям группы “Точность”; если таких нет, берётся общий average.</li>
+            <li><code>Recall</code> — среднее по остальным группам; если таких нет, берётся общий average.</li>
+            <li><code>F1 = 2PR / (P + R)</code> — гармоническое среднее precision и recall.</li>
+            <li><code>BLEU</code>, <code>ROUGE-L</code>, <code>BERTScore</code> — сглаженные proxy от общего average.</li>
+            <li><code>Perplexity</code> — обратный proxy: чем выше средняя оценка, тем ниже показатель.</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary>Почему это сделано так</summary>
+        <div class="doc-body">
+          <p class="muted">
+            Для настоящих BLEU/ROUGE/BERTScore нужны эталонные ответы, а для perplexity нужны вероятности токенов.
+            Текущая логика сохраняет интерфейс и математику сравнения LLM, но оставляет место для будущей автооценки на мощностях сервиса.
+          </p>
+        </div>
+      </details>
+    </section>
+
+    <section class="card doc-section" id="flows" data-keywords="потоки создание сценария пресеты сохранение pdf frontend">
+      <h2>Потоки данных</h2>
+      <details open>
+        <summary>Создание сценария</summary>
+        <div class="doc-body">
+          <p class="muted">
+            Новый сценарий создаётся без критериев. Пользователь добавляет критерии вручную, применяет базовый пресет
+            или сохраняет собственный набор в <code>criteria_presets</code>.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Сохранение оценок</summary>
+        <div class="doc-body">
+          <p class="muted">
+            Форма оценок проходит по всем полям <code>score_{criterion_id}_{model_id}</code>. Пустое поле удаляет оценку,
+            число 1..5 создаёт или обновляет строку через <code>ON CONFLICT(model_id, criterion_id)</code>.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>PDF-экспорт</summary>
+        <div class="doc-body">
+          <p class="muted">
+            <code>/report.pdf</code> собирает финальную сводку, рейтинг, критерии, LLM-метрики, матрицу оценок,
+            сильные/слабые стороны и график K. Для кириллицы регистрируется системный TTF-шрифт, затем отдаётся бинарный
+            <code>application/pdf</code>.
+          </p>
+        </div>
+      </details>
+    </section>
+
+    <section class="card doc-section" id="ai" data-keywords="ComparatorAI OpenRouter глобальная сводка prompt json">
+      <h2>ComparatorAI</h2>
+      <details open>
+        <summary>Глобальная AI-сводка</summary>
+        <div class="doc-body">
+          <p class="muted">
+            AI-отчёт вынесен в общую сводку по всем сценариям. В payload передаются проект, сценарии, критерии по сценариям,
+            оценки, рейтинг, LLM-метрики и формулы расчёта. Модель должна вернуть строгий JSON с <code>summary</code> и <code>report</code>.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>OpenRouter</summary>
+        <div class="doc-body">
+          <ul class="doc-list">
+            <li><code>OPENROUTER_API_KEY</code> — ключ доступа, в UI не отображается.</li>
+            <li><code>OPENROUTER_MODEL</code> — модель для ComparatorAI; по умолчанию используется значение из <code>webapp.py</code>.</li>
+          </ul>
+          <p class="muted">Статус ключа: <strong>{{ "настроен" if openrouter_enabled else "не настроен" }}</strong>.</p>
+          <p class="muted">Текущая модель: <code>{{ openrouter_model }}</code></p>
+        </div>
+      </details>
+    </section>
+
+    <section class="card doc-section" id="api" data-keywords="api endpoints маршруты fastapi">
+      <h2>API и маршруты</h2>
+      <details open>
+        <summary>UI</summary>
+        <div class="doc-body">
+          <ul class="doc-list">
+            <li><code>GET /</code> — основной интерфейс.</li>
+            <li><code>GET /guide</code> — техническая документация.</li>
+            <li><code>GET /report.pdf?project_id=…&scenario_id=…</code> — PDF-экспорт.</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary>Проекты, сценарии, критерии</summary>
+        <div class="doc-body">
+          <ul class="doc-list">
+            <li><code>POST /project/create|update|duplicate|delete</code></li>
+            <li><code>POST /scenario/create|update|delete</code></li>
+            <li><code>POST /criteria/add|update|delete|normalize</code></li>
+            <li><code>POST /criteria/preset/apply</code>, <code>POST /criteria/preset/save</code></li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary>Оценки, модели, AI</summary>
+        <div class="doc-body">
+          <ul class="doc-list">
+            <li><code>POST /model/add|delete|save|add_from_saved|delete_saved</code></li>
+            <li><code>POST /scores/save</code>, <code>POST /scores/import</code></li>
+            <li><code>POST /sensitivity/api</code> — realtime-пересчёт рейтинга.</li>
+            <li><code>POST /ai/report/global</code> — общая сводка ComparatorAI.</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <section class="card doc-section" id="ops" data-keywords="запуск uvicorn requirements env">
+      <h2>Запуск и окружение</h2>
+      <details open>
+        <summary>Команды</summary>
+        <div class="doc-body">
+          <div class="code-row">
+            <pre class="code-block" id="run-commands">pip install -r requirements-webapp.txt
+uvicorn webapp:app --reload</pre>
+            <button class="copy-button" type="button" data-copy="#run-commands">Скопировать</button>
+          </div>
+        </div>
+      </details>
+      <details>
+        <summary>CSV-импорт</summary>
+        <div class="doc-body">
+          <div class="code-row">
+            <pre class="code-block" id="csv-sample">model,criterion,score
+GPT-4o,Точность ответа,5
+Claude,Точность ответа,4</pre>
+            <button class="copy-button" type="button" data-copy="#csv-sample">Скопировать</button>
+          </div>
+        </div>
+      </details>
+    </section>
+  </main>
+</div>
+{% endblock %}
